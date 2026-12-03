@@ -268,8 +268,8 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
         }
 
         // Keep an already-visible popup beside the pet while it is dragged.
-        if (speech?.visibility == View.VISIBLE) positionPopup(speech, isEmoji = false)
-        if (kiss?.visibility == View.VISIBLE) positionPopup(kiss, isEmoji = true)
+        if (speech?.visibility == View.VISIBLE) positionPopup(speech)
+        if (kiss?.visibility == View.VISIBLE) positionPopup(kiss)
     }
 
     private fun handleTouch(event: MotionEvent): Boolean {
@@ -358,7 +358,7 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
 
         speech?.text = message
         speech?.visibility = View.VISIBLE
-        positionPopup(speech, isEmoji = false)
+        positionPopup(speech)
 
         hideSpeechRunnable?.let(handler::removeCallbacks)
         hideSpeechRunnable = Runnable {
@@ -399,7 +399,7 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
 
         kiss?.text = emojis
         kiss?.visibility = View.VISIBLE
-        positionPopup(kiss, isEmoji = true)
+        positionPopup(kiss)
         kiss?.alpha = 0f
         kiss?.scaleX = 0.65f
         kiss?.scaleY = 0.65f
@@ -420,11 +420,11 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
     }
 
     /**
-     * Keep the two popup types in separate zones around the pet.
-     * The emoji popup sits above the pet; the message bubble sits below it.
-     * Both are placed beside (not over) the pet and clamped to the screen.
+     * Use one shared anchor for both popup types: above the pet, beside it.
+     * This keeps the message bubble aligned with the emoji bubble and avoids
+     * placing either popup underneath or over the pet. Clamp to screen bounds.
      */
-    private fun positionPopup(view: TextView?, isEmoji: Boolean) {
+    private fun positionPopup(view: TextView?) {
         view ?: return
         val density = resources.displayMetrics.density
         val screenWidth = resources.displayMetrics.widthPixels
@@ -456,19 +456,11 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
             else -> (screenWidth - popupWidth - edge).coerceAtLeast(edge)
         }
 
-        // Separate vertical zones prevent the emoji and message positions from
-        // colliding: emoji above the pet, message below the pet. If the pet is
-        // close to a screen edge, keep the popup beside it and clamp safely.
-        val preferredY = if (isEmoji) {
-            petTop - popupHeight - gap
-        } else {
-            petBottom + gap
-        }
-        val fallbackY = if (isEmoji) {
-            petTop + gap
-        } else {
-            petBottom - popupHeight - gap
-        }
+        // Both message and emoji popups share the emoji bubble's vertical
+        // placement: above the pet. If there is insufficient room, use the
+        // same safe fallback for either popup, then clamp to screen bounds.
+        val preferredY = petTop - popupHeight - gap
+        val fallbackY = petTop + gap
         val maxY = (screenHeight - popupHeight - edge).coerceAtLeast(edge)
         val chosenY = if (preferredY in edge..maxY) preferredY else fallbackY
         view.x = popupX.coerceIn(edge, (screenWidth - popupWidth - edge).coerceAtLeast(edge)).toFloat()
