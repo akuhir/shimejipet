@@ -101,36 +101,35 @@ class MainActivity : Activity() {
             prefs.edit().putInt("size",it).apply()
         }
 
-        section(page, "Movement")
-        val movement = Switch(this).apply {
-            text = "Allow Habibty to move"
-            setTextColor(dark)
-            isChecked = prefs.getBoolean("movement_enabled",true)
-            setOnCheckedChangeListener { _, checked ->
-                prefs.edit().putBoolean("movement_enabled",checked).apply()
-            }
-        }
-        page.addView(movement)
-        addSlider(page, "Movement speed", 50, 200, prefs.getInt("speed",100), "%") {
-            prefs.edit().putInt("speed",it).apply()
-        }
-        addSlider(page, "Lift from bottom", 0, 120, prefs.getInt("lift",0), "dp") {
-            prefs.edit().putInt("lift",it).apply()
-        }
-
-        section(page, "Speech")
+        section(page, "Message")
         val messages = EditText(this).apply {
-            minLines = 3
-            setText(prefs.getString("messages","Hello, my love ♡|I missed you!|You're doing great!"))
-            hint = "Separate messages with |"
+            minLines = 2
+            setText(prefs.getString("messages", "Hello, my love|I missed you!"))
+            hint = "Enter two messages, separated with |"
             setTextColor(dark)
             setPadding(dp(14),dp(12),dp(14),dp(12))
             background = rounded(Color.WHITE,14)
         }
         page.addView(messages)
-        button(page,"Save messages",false) {
+        button(page,"Save message",false) {
             prefs.edit().putString("messages",messages.text.toString()).apply()
-            status.text = "Messages saved."
+            status.text = "Message saved."
+        }
+
+        section(page, "Emojis")
+        val emojis = EditText(this).apply {
+            minLines = 1
+            setText(prefs.getString("emojis", ""))
+            hint = "Choose emojis using your keyboard"
+            setTextColor(dark)
+            setTextSize(24f)
+            setPadding(dp(14),dp(12),dp(14),dp(12))
+            background = rounded(Color.WHITE,14)
+        }
+        page.addView(emojis)
+        button(page,"Save emojis",false) {
+            prefs.edit().putString("emojis",emojis.text.toString().trim()).apply()
+            status.text = "Emojis saved."
         }
 
         section(page,"Control")

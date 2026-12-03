@@ -34,8 +34,8 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
         private const val NOTIFICATION_ID = 77
         private const val STOP_ACTION = "com.example.shimejipet.STOP"
 
-        private const val FIRST_MESSAGE = "Hello, my love ♡"
-        private const val SECOND_MESSAGE = "I missed you! 💕"
+        private const val FIRST_MESSAGE = "Hello, my love"
+        private const val SECOND_MESSAGE = "I missed you!"
     }
 
     private lateinit var prefs: SharedPreferences
@@ -55,7 +55,6 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
     private var hideKissRunnable: Runnable? = null
 
     private var side = 150
-    private var lift = 0
     private var x = 0f
     private var y = 0f
     private var ground = 0f
@@ -68,6 +67,7 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
     private var tapStep = 0
 
     private var messages = listOf(FIRST_MESSAGE, SECOND_MESSAGE)
+    private var emojis = ""
 
     override fun onCreate() {
         super.onCreate()
@@ -165,8 +165,6 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
 
     private fun readSettings() {
         side = prefs.getInt("size", 150).coerceIn(50, 260)
-        lift = prefs.getInt("lift", 0)
-
         val configured = prefs.getString(
             "messages",
             "$FIRST_MESSAGE|$SECOND_MESSAGE"
@@ -181,6 +179,7 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
             savedMessages.getOrNull(0) ?: FIRST_MESSAGE,
             savedMessages.getOrNull(1) ?: SECOND_MESSAGE
         )
+        emojis = prefs.getString("emojis", "").orEmpty().trim()
     }
 
     private fun createWindows() {
@@ -251,7 +250,7 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
             0f
         }
 
-        ground = screenHeightDp - navBarHeightDp - lift
+        ground = screenHeightDp - navBarHeightDp
         x = x.coerceIn(0f, (screenWidthDp - side).coerceAtLeast(0f))
         y = y.coerceIn(0f, (ground - side).coerceAtLeast(0f))
     }
@@ -315,6 +314,10 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
     }
 
     private fun handleTap() {
+        // A new tap immediately dismisses any visible text bubble, then performs
+        // the next action in the tap cycle.
+        if (speech?.visibility == View.VISIBLE) hideSpeechNow()
+
         when (tapStep) {
             0 -> showSpeech(messages[0])
             1 -> showKiss()
@@ -367,10 +370,13 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
     private fun showKiss() {
         val root = effectsRoot ?: return
         hideSpeechNow()
+        if (emojis.isBlank()) {
+            hideKissNow()
+            return
+        }
 
         if (kiss == null) {
             kiss = TextView(this).apply {
-                text = "😘  💋  💋"
                 textSize = 27f
                 setTextColor(Color.WHITE)
                 setPadding(dp(10), dp(6), dp(10), dp(6))
@@ -391,6 +397,7 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
             )
         }
 
+        kiss?.text = emojis
         kiss?.visibility = View.VISIBLE
         positionPopup(kiss)
         kiss?.alpha = 0f
@@ -469,10 +476,6 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
             updatePosition()
         }
 
-        if (key == "lift") {
-            refreshMetrics()
-            updatePosition()
-        }
     }
 
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
