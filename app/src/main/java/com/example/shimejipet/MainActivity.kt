@@ -47,7 +47,7 @@ class MainActivity : Activity() {
         setContentView(scroll)
 
         page.addView(TextView(this).apply {
-            text = "Habibty"
+            text = "Hayati"
             textSize = 32f
             typeface = Typeface.create("sans-serif", Typeface.BOLD)
             setTextColor(dark)
@@ -133,10 +133,10 @@ class MainActivity : Activity() {
         }
 
         section(page,"Control")
-        button(page,"Start Habibty",true) { startPet() }
-        button(page,"Stop Habibty",false) {
+        button(page,"Start Hayati",true) { startPet() }
+        button(page,"Stop Hayati",false) {
             stopService(Intent(this,PetService::class.java))
-            status.text = "Habibty stopped."
+            status.text = "Hayati stopped."
         }
         status = TextView(this).apply {
             text = "Choose a photo to get started."
@@ -213,7 +213,7 @@ class MainActivity : Activity() {
         }
         val i=Intent(this,PetService::class.java)
         if (Build.VERSION.SDK_INT>=26) startForegroundService(i) else startService(i)
-        status.text="Habibty is active."
+        status.text="Hayati is active."
         moveTaskToBack(true)
     }
 

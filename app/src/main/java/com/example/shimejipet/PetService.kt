@@ -30,7 +30,7 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
 
     companion object {
         const val PREFS = "pet_settings"
-        private const val CHANNEL = "habibty_channel"
+        private const val CHANNEL = "hayati_channel"
         private const val NOTIFICATION_ID = 77
         private const val STOP_ACTION = "com.example.shimejipet.STOP"
 
@@ -63,7 +63,7 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
     private var downX = 0f
     private var downY = 0f
 
-    // Tap sequence: first message -> kiss -> second message -> repeat.
+    // Tap sequence: first message -> second message -> selected emojis -> repeat.
     private var tapStep = 0
 
     private var messages = listOf(FIRST_MESSAGE, SECOND_MESSAGE)
@@ -113,7 +113,7 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 CHANNEL,
-                "Habibty",
+                "Hayati",
                 NotificationManager.IMPORTANCE_LOW
             )
             getSystemService(NotificationManager::class.java)
@@ -139,8 +139,8 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
 
         val notification = Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_heart)
-            .setContentTitle("Habibty is here")
-            .setContentText("Your little companion is with you.")
+            .setContentTitle("Hayati")
+            .setContentText("Your soulmate is waiting for you.")
             .setContentIntent(openPendingIntent)
             .setOngoing(true)
             .addAction(
@@ -268,8 +268,8 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
         }
 
         // Keep an already-visible popup beside the pet while it is dragged.
-        if (speech?.visibility == View.VISIBLE) positionPopup(speech)
-        if (kiss?.visibility == View.VISIBLE) positionPopup(kiss)
+        if (speech?.visibility == View.VISIBLE) positionPopup(speech, isEmoji = false)
+        if (kiss?.visibility == View.VISIBLE) positionPopup(kiss, isEmoji = true)
     }
 
     private fun handleTouch(event: MotionEvent): Boolean {
@@ -320,8 +320,8 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
 
         when (tapStep) {
             0 -> showSpeech(messages[0])
-            1 -> showKiss()
-            2 -> showSpeech(messages[1])
+            1 -> showSpeech(messages[1])
+            2 -> showKiss()
         }
 
         tapStep = (tapStep + 1) % 3
@@ -358,13 +358,13 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
 
         speech?.text = message
         speech?.visibility = View.VISIBLE
-        positionPopup(speech)
+        positionPopup(speech, isEmoji = false)
 
         hideSpeechRunnable?.let(handler::removeCallbacks)
         hideSpeechRunnable = Runnable {
             speech?.visibility = View.GONE
         }
-        handler.postDelayed(hideSpeechRunnable!!, 12_000L)
+        handler.postDelayed(hideSpeechRunnable!!, 10_000L)
     }
 
     private fun showKiss() {
@@ -399,7 +399,7 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
 
         kiss?.text = emojis
         kiss?.visibility = View.VISIBLE
-        positionPopup(kiss)
+        positionPopup(kiss, isEmoji = true)
         kiss?.alpha = 0f
         kiss?.scaleX = 0.65f
         kiss?.scaleY = 0.65f
@@ -419,32 +419,60 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
         handler.postDelayed(hideKissRunnable!!, 2_000L)
     }
 
-    private fun positionPopup(view: TextView?) {
+    /**
+     * Keep the two popup types in separate zones around the pet.
+     * The emoji popup sits above the pet; the message bubble sits below it.
+     * Both are placed beside (not over) the pet and clamped to the screen.
+     */
+    private fun positionPopup(view: TextView?, isEmoji: Boolean) {
         view ?: return
         val density = resources.displayMetrics.density
         val screenWidth = resources.displayMetrics.widthPixels
+        val screenHeight = resources.displayMetrics.heightPixels
+        val gap = dp(8)
+        val edge = dp(6)
 
+        // Constrain popup width so long messages remain readable without
+        // extending beyond the display.
+        view.maxWidth = (screenWidth * 0.62f).toInt().coerceAtLeast(dp(120))
         view.measure(
-            View.MeasureSpec.makeMeasureSpec(screenWidth, View.MeasureSpec.AT_MOST),
-            View.MeasureSpec.makeMeasureSpec(
-                resources.displayMetrics.heightPixels,
-                View.MeasureSpec.AT_MOST
-            )
+            View.MeasureSpec.makeMeasureSpec(screenWidth - edge * 2, View.MeasureSpec.AT_MOST),
+            View.MeasureSpec.makeMeasureSpec(screenHeight - edge * 2, View.MeasureSpec.AT_MOST)
         )
 
-        val popupWidth = view.measuredWidth
-        val popupHeight = view.measuredHeight
-        val gap = dp(8)
+        val popupWidth = view.measuredWidth.coerceAtMost(screenWidth - edge * 2)
+        val popupHeight = view.measuredHeight.coerceAtMost(screenHeight - edge * 2)
+        val petLeft = (x * density).toInt()
+        val petTop = (y * density).toInt()
+        val petRight = petLeft + (side * density).toInt()
+        val petBottom = petTop + (side * density).toInt()
 
-        // Prefer the pet's right side. Clamp at the screen edge to keep all text visible.
-        val desiredX = ((x + side) * density).toInt() + gap
-        val maxX = (screenWidth - popupWidth - dp(6)).coerceAtLeast(dp(6))
-        view.x = desiredX.coerceAtMost(maxX).toFloat()
+        // Prefer the right side. If there is insufficient room, use the left.
+        val rightX = petRight + gap
+        val leftX = petLeft - popupWidth - gap
+        val popupX = when {
+            rightX + popupWidth <= screenWidth - edge -> rightX
+            leftX >= edge -> leftX
+            else -> (screenWidth - popupWidth - edge).coerceAtLeast(edge)
+        }
 
-        val desiredY = ((y + side * 0.28f) * density).toInt()
-        val maxY = (resources.displayMetrics.heightPixels - popupHeight - dp(8))
-            .coerceAtLeast(dp(8))
-        view.y = desiredY.coerceIn(dp(8), maxY).toFloat()
+        // Separate vertical zones prevent the emoji and message positions from
+        // colliding: emoji above the pet, message below the pet. If the pet is
+        // close to a screen edge, keep the popup beside it and clamp safely.
+        val preferredY = if (isEmoji) {
+            petTop - popupHeight - gap
+        } else {
+            petBottom + gap
+        }
+        val fallbackY = if (isEmoji) {
+            petTop + gap
+        } else {
+            petBottom - popupHeight - gap
+        }
+        val maxY = (screenHeight - popupHeight - edge).coerceAtLeast(edge)
+        val chosenY = if (preferredY in edge..maxY) preferredY else fallbackY
+        view.x = popupX.coerceIn(edge, (screenWidth - popupWidth - edge).coerceAtLeast(edge)).toFloat()
+        view.y = chosenY.coerceIn(edge, maxY).toFloat()
     }
 
     private fun hideSpeechNow() {
