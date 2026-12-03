@@ -1,264 +1,507 @@
 package com.example.shimejipet
 
-import android.app.*
-import android.content.*
-import android.graphics.*
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Intent
+import android.content.SharedPreferences
+import android.graphics.BitmapFactory
+import android.graphics.Color
+import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
-import android.os.*
+import android.os.Build
+import android.os.IBinder
 import android.provider.Settings
-import android.view.*
-import android.widget.*
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.WindowManager
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.TextView
+import android.os.Handler
+import android.os.Looper
+
 import kotlin.math.abs
-import kotlin.math.max
-import kotlin.random.Random
 
 class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener {
+
     companion object {
         const val PREFS = "pet_settings"
         private const val CHANNEL = "habibty_channel"
         private const val NOTIFICATION_ID = 77
+        private const val STOP_ACTION = "com.example.shimejipet.STOP"
+
+        private const val FIRST_MESSAGE = "Hello, my love ♡"
+        private const val SECOND_MESSAGE = "I missed you! 💕"
     }
 
     private lateinit var prefs: SharedPreferences
     private lateinit var wm: WindowManager
-    private val handler = Handler(Looper.getMainLooper())
-    private var loop: Runnable? = null
+
     private var petRoot: FrameLayout? = null
     private var image: ImageView? = null
     private var effectsRoot: FrameLayout? = null
     private var speech: TextView? = null
+    private var kiss: TextView? = null
+
     private var params: WindowManager.LayoutParams? = null
     private var effectParams: WindowManager.LayoutParams? = null
 
+    private val handler = Handler(Looper.getMainLooper())
+    private var hideSpeechRunnable: Runnable? = null
+    private var hideKissRunnable: Runnable? = null
+
     private var side = 150
-    private var speed = 100
     private var lift = 0
     private var x = 0f
     private var y = 0f
-    private var vx = 1.5f
-    private var facing = 1f
-    private var enabled = true
-    private var stayUntil = 0L
-    private var speechUntil = 0L
-    private var lastSpeech = 0L
+    private var ground = 0f
+
     private var dragging = false
     private var downX = 0f
     private var downY = 0f
-    private var ground = 0f
-    private var stateUntil = 0L
-    private var walking = false
-    private var messages = listOf("Hello, my love ♡","I missed you!","You're doing great!")
+
+    // Tap sequence: first message -> kiss -> second message -> repeat.
+    private var tapStep = 0
+
+    private var messages = listOf(FIRST_MESSAGE, SECOND_MESSAGE)
 
     override fun onCreate() {
         super.onCreate()
-        prefs=getSharedPreferences(PREFS,MODE_PRIVATE)
+
+        prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
         prefs.registerOnSharedPreferenceChangeListener(this)
-        wm=getSystemService(WINDOW_SERVICE) as WindowManager
+        wm = getSystemService(WINDOW_SERVICE) as WindowManager
+
         createChannel()
         startAsForeground()
         readSettings()
-        if (!Settings.canDrawOverlays(this) || !PetImage.exists(this)) { stopSelf(); return }
-        try { createWindows() } catch (_:Exception) { stopSelf(); return }
+
+        if (!Settings.canDrawOverlays(this) || !PetImage.exists(this)) {
+            stopSelf()
+            return
+        }
+
+        try {
+            createWindows()
+        } catch (_: Exception) {
+            stopSelf()
+            return
+        }
+
         refreshMetrics()
-        x=(resources.displayMetrics.widthPixels/resources.displayMetrics.density-side)/2f
-        y=(ground-side).coerceAtLeast(0f)
-        stateUntil=System.currentTimeMillis()+1500
-        startLoop()
+
+        val density = resources.displayMetrics.density
+        val screenWidthDp = resources.displayMetrics.widthPixels / density
+        x = ((screenWidthDp - side) / 2f).coerceAtLeast(0f)
+        y = (ground - side).coerceAtLeast(0f)
+        updatePosition()
     }
 
-    override fun onStartCommand(intent:Intent?,flags:Int,startId:Int):Int {
-        if(intent?.action=="com.example.shimejipet.STOP"){ stopSelf(); return START_NOT_STICKY }
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == STOP_ACTION) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
         return START_STICKY
     }
 
     private fun createChannel() {
-        if(Build.VERSION.SDK_INT>=26) {
-            val c=NotificationChannel(CHANNEL,"Habibty",NotificationManager.IMPORTANCE_LOW)
-            (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).createNotificationChannel(c)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                CHANNEL,
+                "Habibty",
+                NotificationManager.IMPORTANCE_LOW
+            )
+            getSystemService(NotificationManager::class.java)
+                .createNotificationChannel(channel)
         }
     }
 
     private fun startAsForeground() {
-        val stopIntent=Intent(this,PetService::class.java).setAction("com.example.shimejipet.STOP")
-        val stop=PendingIntent.getService(this,1,stopIntent,PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        val open=PendingIntent.getActivity(this,2,Intent(this,MainActivity::class.java),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        val n=Notification.Builder(this,CHANNEL)
+        val stopIntent = Intent(this, PetService::class.java).setAction(STOP_ACTION)
+        val stopPendingIntent = PendingIntent.getService(
+            this,
+            1,
+            stopIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val openPendingIntent = PendingIntent.getActivity(
+            this,
+            2,
+            Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val notification = Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_heart)
             .setContentTitle("Habibty is here")
             .setContentText("Your little companion is with you.")
-            .setContentIntent(open).setOngoing(true)
-            .addAction(Notification.Action.Builder(null,"Stop",stop).build()).build()
-        if(Build.VERSION.SDK_INT>=34) startForeground(NOTIFICATION_ID,n,android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-        else startForeground(NOTIFICATION_ID,n)
+            .setContentIntent(openPendingIntent)
+            .setOngoing(true)
+            .addAction(
+                Notification.Action.Builder(
+                    null,
+                    "Stop",
+                    stopPendingIntent
+                ).build()
+            )
+            .build()
+
+        if (Build.VERSION.SDK_INT >= 34) {
+            startForeground(
+                NOTIFICATION_ID,
+                notification,
+                android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+            )
+        } else {
+            startForeground(NOTIFICATION_ID, notification)
+        }
     }
 
     private fun readSettings() {
-        side=prefs.getInt("size",150).coerceIn(50,260)
-        speed=prefs.getInt("speed",100).coerceIn(50,200)
-        lift=prefs.getInt("lift",0)
-        enabled=prefs.getBoolean("movement_enabled",true)
-        messages=(prefs.getString("messages","Hello, my love ♡|I missed you!|You're doing great!") ?: "")
-            .split("|").map{it.trim()}.filter{it.isNotEmpty()}.ifEmpty{listOf("Hello ♡")}
+        side = prefs.getInt("size", 150).coerceIn(50, 260)
+        lift = prefs.getInt("lift", 0)
+
+        val configured = prefs.getString(
+            "messages",
+            "$FIRST_MESSAGE|$SECOND_MESSAGE"
+        ).orEmpty()
+
+        val savedMessages = configured
+            .split("|")
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+
+        messages = listOf(
+            savedMessages.getOrNull(0) ?: FIRST_MESSAGE,
+            savedMessages.getOrNull(1) ?: SECOND_MESSAGE
+        )
     }
 
     private fun createWindows() {
-        val d=resources.displayMetrics.density
-        effectsRoot=FrameLayout(this)
-        effectParams=WindowManager.LayoutParams(-1,-1,
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-            PixelFormat.TRANSLUCENT).apply{gravity=Gravity.TOP or Gravity.START}
-        wm.addView(effectsRoot,effectParams)
+        val density = resources.displayMetrics.density
 
-        petRoot=FrameLayout(this)
-        image=ImageView(this).apply {
-            setImageBitmap(BitmapFactory.decodeFile(PetImage.path(this@PetService)))
-            scaleType=ImageView.ScaleType.FIT_CENTER
-        }
-        petRoot?.addView(image,FrameLayout.LayoutParams(-1,-1))
-        params=WindowManager.LayoutParams((side*d).toInt(),(side*d).toInt(),
+        effectsRoot = FrameLayout(this)
+
+        effectParams = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
-            PixelFormat.TRANSLUCENT).apply{gravity=Gravity.TOP or Gravity.START}
-        petRoot?.setOnTouchListener{_,e->handleTouch(e)}
-        wm.addView(petRoot,params)
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+        }
+
+        wm.addView(effectsRoot, effectParams)
+
+        petRoot = FrameLayout(this)
+
+        image = ImageView(this).apply {
+            setImageBitmap(BitmapFactory.decodeFile(PetImage.path(this@PetService)))
+            scaleType = ImageView.ScaleType.FIT_CENTER
+        }
+
+        petRoot?.addView(
+            image,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
+
+        params = WindowManager.LayoutParams(
+            (side * density).toInt(),
+            (side * density).toInt(),
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+        }
+
+        petRoot?.setOnTouchListener { _, event -> handleTouch(event) }
+        wm.addView(petRoot, params)
     }
 
     private fun refreshMetrics() {
-        val m=resources.displayMetrics
-        val h=m.heightPixels/m.density
-        val w=m.widthPixels/m.density
-        val id=resources.getIdentifier("navigation_bar_height","dimen","android")
-        val nav=if(id!=0) resources.getDimension(id)/m.density else 0f
-        ground=h-nav-lift
-        x=x.coerceIn(0f,(w-side).coerceAtLeast(0f))
-        y=y.coerceIn(0f,(ground-side).coerceAtLeast(0f))
-    }
+        val metrics = resources.displayMetrics
+        val density = metrics.density
+        val screenHeightDp = metrics.heightPixels / density
+        val screenWidthDp = metrics.widthPixels / density
 
-    private fun startLoop() {
-        loop=object:Runnable {
-            override fun run() {
-                if(petRoot==null) return
-                tick()
-                handler.postDelayed(this,30)
-            }
-        }
-        handler.post(loop!!)
-    }
-
-    private fun tick() {
-        val now=System.currentTimeMillis()
-        val width=resources.displayMetrics.widthPixels/resources.displayMetrics.density
-        if(!dragging && enabled && now>=stayUntil) {
-            if(now>=stateUntil) {
-                walking=Random.nextInt(100)<55
-                if(walking) { facing=if(Random.nextBoolean()) 1f else -1f; vx=1.2f*facing }
-                stateUntil=now+Random.nextLong(1800,4500)
-            }
-            if(walking) {
-                x+=vx*(speed/100f)
-                if(x<0f || x>width-side) {
-                    x=x.coerceIn(0f,(width-side).coerceAtLeast(0f))
-                    facing*=-1f
-                    vx=abs(vx)*facing
-                }
-                image?.scaleX=facing
-            }
+        val navBarId = resources.getIdentifier(
+            "navigation_bar_height",
+            "dimen",
+            "android"
+        )
+        val navBarHeightDp = if (navBarId != 0) {
+            resources.getDimension(navBarId) / density
         } else {
-            walking=false
+            0f
         }
-        if(now>=speechUntil) speech?.visibility=View.GONE
-        if(now-lastSpeech>Random.nextLong(9000,15000) && messages.isNotEmpty()) {
-            showSpeech(messages.random())
-            lastSpeech=now
-        }
-        updatePosition()
+
+        ground = screenHeightDp - navBarHeightDp - lift
+        x = x.coerceIn(0f, (screenWidthDp - side).coerceAtLeast(0f))
+        y = y.coerceIn(0f, (ground - side).coerceAtLeast(0f))
     }
 
     private fun updatePosition() {
-        val d=resources.displayMetrics.density
-        params?.x=(x*d).toInt()
-        params?.y=(y*d).toInt()
-        try { if(petRoot?.isAttachedToWindow==true) wm.updateViewLayout(petRoot,params) } catch(_:Exception){}
+        val density = resources.displayMetrics.density
+        params?.x = (x * density).toInt()
+        params?.y = (y * density).toInt()
+
+        try {
+            if (petRoot?.isAttachedToWindow == true) {
+                wm.updateViewLayout(petRoot, params)
+            }
+        } catch (_: Exception) {
+        }
+
+        // Keep an already-visible popup beside the pet while it is dragged.
+        if (speech?.visibility == View.VISIBLE) positionPopup(speech)
+        if (kiss?.visibility == View.VISIBLE) positionPopup(kiss)
     }
 
-    private fun handleTouch(e:MotionEvent):Boolean {
-        when(e.actionMasked) {
-            MotionEvent.ACTION_DOWN -> { downX=e.rawX; downY=e.rawY; dragging=false; return true }
+    private fun handleTouch(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                downX = event.rawX
+                downY = event.rawY
+                dragging = false
+                return true
+            }
+
             MotionEvent.ACTION_MOVE -> {
-                val dx=e.rawX-downX; val dy=e.rawY-downY
-                if(abs(dx)>8 || abs(dy)>8) dragging=true
-                if(dragging) {
-                    val d=resources.displayMetrics.density
-                    x+=dx/d; y+=dy/d
-                    downX=e.rawX; downY=e.rawY
+                val dx = event.rawX - downX
+                val dy = event.rawY - downY
+
+                if (abs(dx) > 8f || abs(dy) > 8f) {
+                    dragging = true
+                }
+
+                if (dragging) {
+                    val density = resources.displayMetrics.density
+                    x += dx / density
+                    y += dy / density
+                    downX = event.rawX
+                    downY = event.rawY
+                    refreshMetrics()
                     updatePosition()
                 }
                 return true
             }
-            MotionEvent.ACTION_UP,MotionEvent.ACTION_CANCEL -> {
-                if(dragging) {
-                    stayUntil=System.currentTimeMillis()+60_000L
-                    walking=false
-                } else {
-                    showSpeech(messages.random())
+
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                if (!dragging && event.actionMasked == MotionEvent.ACTION_UP) {
+                    handleTap()
                 }
-                dragging=false
+                dragging = false
                 return true
             }
         }
+
         return true
     }
 
-    private fun showSpeech(text:String) {
-        val root=effectsRoot?:return
-        if(speech==null) {
-            speech=TextView(this).apply {
-                textSize=14f
-                setTextColor(Color.rgb(57,37,33))
-                setPadding(18,12,18,12)
-                background=GradientDrawable().apply {
-                    setColor(Color.rgb(250,246,239))
-                    cornerRadius=28f
-                    setStroke(2,Color.rgb(91,58,49))
+    private fun handleTap() {
+        when (tapStep) {
+            0 -> showSpeech(messages[0])
+            1 -> showKiss()
+            2 -> showSpeech(messages[1])
+        }
+
+        tapStep = (tapStep + 1) % 3
+    }
+
+    private fun showSpeech(message: String) {
+        val root = effectsRoot ?: return
+        hideKissNow()
+
+        if (speech == null) {
+            speech = TextView(this).apply {
+                textSize = 14f
+                setTextColor(Color.rgb(57, 37, 33))
+                setPadding(dp(14), dp(10), dp(14), dp(10))
+                maxWidth = (resources.displayMetrics.widthPixels * 0.62f).toInt()
+                setLineSpacing(dp(2).toFloat(), 1f)
+                background = GradientDrawable().apply {
+                    setColor(Color.rgb(250, 246, 239))
+                    cornerRadius = dp(18).toFloat()
+                    setStroke(dp(2), Color.rgb(91, 58, 49))
                 }
-                elevation=8f
-                maxWidth=(resources.displayMetrics.widthPixels*0.72f).toInt()
+                elevation = dp(8).toFloat()
+                visibility = View.GONE
             }
-            root.addView(speech,FrameLayout.LayoutParams(-2,-2))
+
+            root.addView(
+                speech,
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT
+                )
+            )
         }
-        speech?.text=text
-        speech?.visibility=android.view.View.VISIBLE
-        val d=resources.displayMetrics.density
-        speech?.x=(x*d).coerceAtMost((resources.displayMetrics.widthPixels-260*d).coerceAtLeast(0f))
-        speech?.y=((y-58)*d).coerceAtLeast(0f)
-        speechUntil=System.currentTimeMillis()+12_000L
+
+        speech?.text = message
+        speech?.visibility = View.VISIBLE
+        positionPopup(speech)
+
+        hideSpeechRunnable?.let(handler::removeCallbacks)
+        hideSpeechRunnable = Runnable {
+            speech?.visibility = View.GONE
+        }
+        handler.postDelayed(hideSpeechRunnable!!, 12_000L)
     }
 
-    override fun onSharedPreferenceChanged(sharedPreferences:SharedPreferences?,key:String?) {
+    private fun showKiss() {
+        val root = effectsRoot ?: return
+        hideSpeechNow()
+
+        if (kiss == null) {
+            kiss = TextView(this).apply {
+                text = "😘  💋  💋"
+                textSize = 27f
+                setTextColor(Color.WHITE)
+                setPadding(dp(10), dp(6), dp(10), dp(6))
+                background = GradientDrawable().apply {
+                    setColor(Color.rgb(112, 65, 57))
+                    cornerRadius = dp(24).toFloat()
+                }
+                elevation = dp(8).toFloat()
+                visibility = View.GONE
+            }
+
+            root.addView(
+                kiss,
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT
+                )
+            )
+        }
+
+        kiss?.visibility = View.VISIBLE
+        positionPopup(kiss)
+        kiss?.alpha = 0f
+        kiss?.scaleX = 0.65f
+        kiss?.scaleY = 0.65f
+        kiss?.animate()
+            ?.alpha(1f)
+            ?.scaleX(1f)
+            ?.scaleY(1f)
+            ?.setDuration(220L)
+            ?.start()
+
+        hideKissRunnable?.let(handler::removeCallbacks)
+        hideKissRunnable = Runnable {
+            kiss?.animate()?.alpha(0f)?.setDuration(180L)?.withEndAction {
+                kiss?.visibility = View.GONE
+            }?.start()
+        }
+        handler.postDelayed(hideKissRunnable!!, 2_000L)
+    }
+
+    private fun positionPopup(view: TextView?) {
+        view ?: return
+        val density = resources.displayMetrics.density
+        val screenWidth = resources.displayMetrics.widthPixels
+
+        view.measure(
+            View.MeasureSpec.makeMeasureSpec(screenWidth, View.MeasureSpec.AT_MOST),
+            View.MeasureSpec.makeMeasureSpec(
+                resources.displayMetrics.heightPixels,
+                View.MeasureSpec.AT_MOST
+            )
+        )
+
+        val popupWidth = view.measuredWidth
+        val popupHeight = view.measuredHeight
+        val gap = dp(8)
+
+        // Prefer the pet's right side. Clamp at the screen edge to keep all text visible.
+        val desiredX = ((x + side) * density).toInt() + gap
+        val maxX = (screenWidth - popupWidth - dp(6)).coerceAtLeast(dp(6))
+        view.x = desiredX.coerceAtMost(maxX).toFloat()
+
+        val desiredY = ((y + side * 0.28f) * density).toInt()
+        val maxY = (resources.displayMetrics.heightPixels - popupHeight - dp(8))
+            .coerceAtLeast(dp(8))
+        view.y = desiredY.coerceIn(dp(8), maxY).toFloat()
+    }
+
+    private fun hideSpeechNow() {
+        hideSpeechRunnable?.let(handler::removeCallbacks)
+        speech?.visibility = View.GONE
+    }
+
+    private fun hideKissNow() {
+        hideKissRunnable?.let(handler::removeCallbacks)
+        kiss?.animate()?.cancel()
+        kiss?.visibility = View.GONE
+    }
+
+    private fun dp(value: Int): Int {
+        return (value * resources.displayMetrics.density).toInt()
+    }
+
+    override fun onSharedPreferenceChanged(
+        sharedPreferences: SharedPreferences?,
+        key: String?
+    ) {
         readSettings()
-        if(key=="size") {
-            val d=resources.displayMetrics.density
-            params?.width=(side*d).toInt(); params?.height=(side*d).toInt()
-            refreshMetrics(); updatePosition()
+
+        if (key == "size") {
+            val density = resources.displayMetrics.density
+            params?.width = (side * density).toInt()
+            params?.height = (side * density).toInt()
+            refreshMetrics()
+            updatePosition()
         }
-        if(key=="movement_enabled" && !enabled) walking=false
+
+        if (key == "lift") {
+            refreshMetrics()
+            updatePosition()
+        }
     }
 
-    override fun onConfigurationChanged(newConfig:android.content.res.Configuration) {
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
         super.onConfigurationChanged(newConfig)
-        refreshMetrics(); updatePosition()
+        refreshMetrics()
+        updatePosition()
     }
 
     override fun onDestroy() {
         super.onDestroy()
+
         prefs.unregisterOnSharedPreferenceChangeListener(this)
-        loop?.let{handler.removeCallbacks(it)}
-        try{petRoot?.let{wm.removeView(it)}}catch(_:Exception){}
-        try{effectsRoot?.let{wm.removeView(it)}}catch(_:Exception){}
-        petRoot=null; effectsRoot=null
+        hideSpeechRunnable?.let(handler::removeCallbacks)
+        hideKissRunnable?.let(handler::removeCallbacks)
+
+        try {
+            petRoot?.let { wm.removeView(it) }
+        } catch (_: Exception) {
+        }
+
+        try {
+            effectsRoot?.let { wm.removeView(it) }
+        } catch (_: Exception) {
+        }
+
+        petRoot = null
+        effectsRoot = null
         stopForeground(STOP_FOREGROUND_REMOVE)
     }
-    override fun onBind(intent:Intent?)=null
+
+    override fun onBind(intent: Intent?): IBinder? = null
 }

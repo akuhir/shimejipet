@@ -146,6 +146,19 @@ class MainActivity : Activity() {
             setPadding(0,dp(18),0,dp(8))
         }
         page.addView(status)
+
+        // App footer
+        page.addView(TextView(this).apply {
+            text = "© NOOR 2026"
+            textSize = 12f
+            typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+            setTextColor(muted)
+            gravity = Gravity.CENTER
+            setPadding(0, dp(24), 0, dp(12))
+        }, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ))
     }
 
     private fun section(parent: LinearLayout, title: String) {
